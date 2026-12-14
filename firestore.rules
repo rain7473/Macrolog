@@ -1,0 +1,31 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    match /journals/{uid} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && request.resource.data.keys().hasOnly(['revision'])
+        && request.resource.data.revision == 1;
+      allow update: if owner(uid) && request.resource.data.keys().hasOnly(['revision'])
+        && request.resource.data.revision == resource.data.revision + 1;
+      match /records/{key} {
+        function validRecord() {
+          let row = request.resource.data;
+          let journal = /databases/$(database)/documents/journals/$(uid);
+          return key.matches('^(profile|settings|goal|food|meal|water|weight|closed|reset)_[a-zA-Z0-9-]{1,80}$')
+            && row.keys().hasOnly(['revision', 'token', 'payload', 'modified'])
+            && row.token is string && row.token.size() == 32
+            && row.modified == request.time
+            && (row.payload == null || (row.payload is string && row.payload.size() < 750000))
+            && row.revision == getAfter(journal).data.revision
+            && (!exists(journal) || row.revision > get(journal).data.revision);
+        }
+        allow read: if owner(uid);
+        allow create, update: if owner(uid) && validRecord();
+      }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
